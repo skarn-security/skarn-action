@@ -1,6 +1,6 @@
 # Skarn GitHub Action
 
-Scan what your CI's AI agent did. When an AI coding agent (Claude Code, Gemini CLI, Codex CLI, Cursor, Copilot, Kimi Code CLI, Grok Build, or Grok Bot) runs inside a GitHub Action or devcontainer, it leaves session transcripts under `$HOME` (`~/.claude`, `~/.codex`, and more). This Action runs `skarn check` over those transcripts before the job ends, surfaces leaked credentials and attack patterns, writes a SARIF report for the code-scanning Security tab, and can fail the job on a severity or risk threshold.
+Scan what your CI's AI agent did. When an AI coding agent (Claude Code, Gemini CLI, Codex CLI, Cursor, Copilot, Kimi Code CLI, Grok Build, Antigravity, OpenCode, Cline, or Kiro CLI) runs inside a GitHub Action or devcontainer, it leaves session transcripts under `$HOME` (`~/.claude`, `~/.codex`, and more). This Action runs `skarn check` over those transcripts before the job ends, surfaces leaked credentials and attack patterns, writes a SARIF report for the code-scanning Security tab, and can fail the job on a severity or risk threshold.
 
 This is not a repo or git-history secret scanner. Skarn reads AI-session logs and agent activity, not your source tree or commit history - use a dedicated secret scanner for those. Skarn covers the surface they do not: what the assistant saw, wrote, and ran in the session.
 
@@ -18,7 +18,7 @@ This is not a repo or git-history secret scanner. Skarn reads AI-session logs an
 - name: Skarn AI-session scan
   uses: skarn-security/skarn-action@v1
   with:
-    version: "0.36.0"
+    version: "0.37.0"
     license: ${{ secrets.SKARN_LICENSE }}
     fail-on-severity: high
 ```
@@ -30,7 +30,7 @@ Send the findings to the GitHub code-scanning Security tab by uploading the SARI
   id: skarn
   uses: skarn-security/skarn-action@v1
   with:
-    version: "0.36.0"
+    version: "0.37.0"
     license: ${{ secrets.SKARN_LICENSE }}
     sarif-file: skarn-results.sarif
 - name: Upload SARIF to code scanning
@@ -73,7 +73,7 @@ Guard the SARIF upload with `skipped` so no run that did not scan tries to uploa
 | `download-base-url` | skarn-dist releases | Base URL the binary is fetched from: `<base>/v<version>/skarn-<arch>-<os>`. Checksums are always fetched from the canonical `skarn-dist` release, never from this URL; a fetch that fails against a custom base falls back to the canonical GitHub URL once. |
 | `verify-provenance` | `auto` | Check the Sigstore keyless signature over `SHA256SUMS`, which proves the Skarn release workflow produced it. `auto` verifies when `cosign` is on `PATH` and emits a warning naming what went unverified when it is not; `require` fails the job when `cosign` is missing or the release publishes no signature; `off` skips the check and logs that it did. An invalid signature always fails the job, in every mode except `off`. Only applies when the Action downloads the binary. |
 | `hours` | (Skarn default 720) | Scan window in hours; `0` means no limit. |
-| `cli` | (all) | Restrict to one assistant: `claude`, `gemini`, `codex`, `cursor`, `copilot`, `kimi`, `grok`, `grokbot`. |
+| `cli` | (all) | Restrict to one assistant: `claude`, `gemini`, `codex`, `cursor`, `copilot`, `kimi`, `grok`, `grokbot`, `antigravity`, `opencode`, `cline`, `copilot-code`, `kiro`. |
 | `project` | (all) | Restrict to sessions under this project path. |
 | `severity` | (Skarn default medium) | Report only findings at or above this severity. |
 | `fail-on-severity` | (empty, report-only) | Fail the job (exit 1) if any finding is at or above this severity. |
