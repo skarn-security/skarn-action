@@ -6,3 +6,12 @@
   pass_filenames: false
   always_run: true
   require_serial: true
+- id: skarn-vet
+  name: skarn assistant config vet
+  description: Vet the repository's AI assistant config files (for example .claude/settings.json, .claude/settings.local.json and .mcp.json) for risky permission rules, hooks, MCP servers and saved credentials. It reads those files only; it does not scan the staged diff, the source tree or git history.
+  entry: skarn vet --project-only
+  args: [--fail-on-severity, high]
+  language: system
+  pass_filenames: false
+  always_run: true
+  require_serial: true

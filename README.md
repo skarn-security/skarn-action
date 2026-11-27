@@ -2,7 +2,7 @@
 
 Scan what your CI's AI agent did. When an AI coding agent (Claude Code, Gemini CLI, Codex CLI, Cursor, Copilot, Kimi Code CLI, Grok Build, Antigravity, OpenCode, Cline, or Kiro CLI) runs inside a GitHub Action or devcontainer, it leaves session transcripts under `$HOME` (`~/.claude`, `~/.codex`, and more). This Action runs `skarn check` over those transcripts before the job ends, surfaces leaked credentials and attack patterns, writes a SARIF report for the code-scanning Security tab, and can fail the job on a severity or risk threshold.
 
-This is not a repo or git-history secret scanner. Skarn reads AI-session logs and agent activity, not your source tree or commit history - use a dedicated secret scanner for those. Skarn covers the surface they do not: what the assistant saw, wrote, and ran in the session.
+This is not a repo or git-history secret scanner. Skarn reads AI-session logs and agent activity, not your source tree or commit history - use a dedicated secret scanner for those. Skarn covers the surface they do not: what the assistant saw, wrote, and ran in the session. The optional vet step adds one more surface, the repository's assistant config files in the workspace, and reads no other file in the source tree.
 
 ## What it does
 
@@ -11,6 +11,7 @@ This is not a repo or git-history secret scanner. Skarn reads AI-session logs an
 - Developer feedback is on by default: a job summary table and per-finding workflow annotations, both without any extra token or permission.
 - Honors `fail-on-severity` (exit 1) and `fail-on-risk` (exit 2) for CI gating; report-only until you set one.
 - Emits `risk-score`, `findings-count`, `exit-code`, `skipped`, and `sarif-file` as outputs.
+- With `vet: true`, also runs `skarn vet --project-only` over the repository's assistant config files, writes a second SARIF report, and emits `vet-sarif-file`, `vet-exit-code`, and `vet-findings-count`.
 
 ## Usage
 
@@ -18,7 +19,7 @@ This is not a repo or git-history secret scanner. Skarn reads AI-session logs an
 - name: Skarn AI-session scan
   uses: skarn-security/skarn-action@v1
   with:
-    version: "0.37.0"
+    version: "0.38.0"
     license: ${{ secrets.SKARN_LICENSE }}
     fail-on-severity: high
 ```
@@ -30,14 +31,14 @@ Send the findings to the GitHub code-scanning Security tab by uploading the SARI
   id: skarn
   uses: skarn-security/skarn-action@v1
   with:
-    version: "0.37.0"
+    version: "0.38.0"
     license: ${{ secrets.SKARN_LICENSE }}
     sarif-file: skarn-results.sarif
 - name: Upload SARIF to code scanning
-  if: always() && steps.skarn.outputs.skipped != 'true'
+  if: always() && steps.skarn.outputs.sarif-file != ''
   uses: github/codeql-action/upload-sarif@v3
   with:
-    sarif_file: skarn-results.sarif
+    sarif_file: ${{ steps.skarn.outputs.sarif-file }}
     category: skarn
 ```
 
@@ -49,19 +50,46 @@ A full agent-then-scan workflow is in [`examples/agentic-ci.yml`](examples/agent
 
 Skarn is licensed under the [Skarn End User License Agreement](https://getskarn.com/terms/?utm_source=action-readme&utm_medium=referral&utm_campaign=terms&utm_content=eula); running it constitutes acceptance. CI has no terminal to ask on, so Skarn prints a one-line stderr notice on each run instead (registering for the license already accepted the agreement on the form); set `SKARN_EULA_ACCEPTED: "1"` in the job's `env` to silence the notice on ephemeral runners.
 
-A pull request from a fork cannot read repository secrets, so the license is empty there - on exactly the pull requests an open-source project most wants scanned. The Action does not fail that build: it emits a `::warning::`, writes a job-summary note explaining why, sets the `skipped` output to `true`, deletes any partial SARIF, and exits 0. The same scan runs on the base branch, where the secret is readable. Dependabot pull requests are treated the same way, because they run against Dependabot's own secrets store rather than the repository's Actions secrets.
+A pull request from a fork cannot read repository secrets, so the license is empty there - on exactly the pull requests an open-source project most wants scanned. The check step does not fail that build: it emits a `::warning::`, writes a job-summary note explaining why, sets the `skipped` output to `true`, writes no SARIF into the workspace, and exits 0. The same scan runs on the base branch, where the secret is readable. Dependabot pull requests are treated the same way, because they run against Dependabot's own secrets store rather than the repository's Actions secrets. The vet step needs no secret, so it runs on those pull requests too and can fail them.
 
 Everywhere else, a missing license fails the job (exit 7) with a message that points at the free registration, never a bare exit code. Set `on-missing-license: warn` (or `soft-fail: true`) to downgrade that to a warning while a pipeline is still being wired up; fork and Dependabot pull requests are always skipped regardless of that input.
 
-Guard the SARIF upload with `skipped` so no run that did not scan tries to upload a SARIF that was never written - this covers the fork/Dependabot skip and the `warn` / `soft-fail` paths alike, and it stops an empty run from telling GitHub code scanning that every alert is fixed:
+Guard the SARIF upload with the `sarif-file` output, which check sets only after it ran and wrote a report it could parse, so no run that did not scan tries to upload a SARIF that was never written - this covers the fork/Dependabot skip, the `warn` / `soft-fail` paths and a refused report path alike, and it stops an empty run from telling GitHub code scanning that every alert is fixed:
 
 ```yaml
 - name: Upload SARIF to code scanning
-  if: always() && steps.skarn.outputs.skipped != 'true'
+  if: always() && steps.skarn.outputs.sarif-file != ''
   uses: github/codeql-action/upload-sarif@v3
   with:
-    sarif_file: skarn-results.sarif
+    sarif_file: ${{ steps.skarn.outputs.sarif-file }}
     category: skarn
+```
+
+## Vet the repository's assistant config
+
+Run `actions/checkout` before the Action and set `vet: true` to run `skarn vet --project-only`. You need skarn 0.37.0 or later. The vet step needs no license. It checks `skarn vet --help` before scanning. If the help omits `--project-only`, the step refuses the binary and names skarn 0.37.0 as the minimum release.
+
+Vet reads the workspace as it exists when the step runs, including config changes an earlier agent step makes. Examples include `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, and `.vscode/settings.json`. The files depend on your installed skarn release. See `skarn vet --help` and the vet manual (`man skarn-vet`). Vet never scans the staged diff, the source tree, or git history. A project config file that is a symlink is read through to its target, so on a self-hosted runner a fork's symlink can point vet at a file outside the checkout, and vet reports that file's masked findings like any other.
+
+When you enable vet, it runs after the check step even if check fails. Cancelling the job skips the pending vet step. Vet also runs on fork and Dependabot pull requests and can fail them even when check skips for lack of a license. The check step still runs first and still needs a license; turning on vet does not change that.
+
+| Vet exit code | Meaning | Report upload |
+| --- | --- | --- |
+| 0 | Clean for the configured gate. In report-only mode, the report can contain findings. | The step sets `vet-sarif-file` for a valid report. |
+| 1 with a threshold | At least one finding meets or exceeds `vet-fail-on-severity`. | The step sets `vet-sarif-file` for a valid report, even if the scan is incomplete. Vet names any unread file in the step log. |
+| 6 | Vetting is incomplete. Vet cannot read or fully scan an existing config file. | The step leaves `vet-sarif-file` empty even if it writes a report. |
+
+The `soft-fail`, `job-summary`, and `annotations` inputs apply to vet as well as check. With `soft-fail: true`, vet reports a threshold finding or incomplete scan without failing the job. Any other exit code, including exit 1 without a threshold, fails the step regardless of `soft-fail`.
+
+Use the vet report path to guard its upload. GitHub accepts code-scanning uploads from `pull_request` runs, so you do not need a fork guard. Both reports use the tool name `skarn`. Upload the vet report with category `skarn-vet` because two uploads with the same tool and category in one workflow run fail.
+
+```yaml
+- name: Upload vet SARIF to code scanning
+  if: always() && steps.skarn.outputs.vet-sarif-file != ''
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: ${{ steps.skarn.outputs.vet-sarif-file }}
+    category: skarn-vet
 ```
 
 ## Inputs
@@ -76,35 +104,41 @@ Guard the SARIF upload with `skipped` so no run that did not scan tries to uploa
 | `cli` | (all) | Restrict to one assistant: `claude`, `gemini`, `codex`, `cursor`, `copilot`, `kimi`, `grok`, `grokbot`, `antigravity`, `opencode`, `cline`, `copilot-code`, `kiro`. |
 | `project` | (all) | Restrict to sessions under this project path. |
 | `severity` | (Skarn default medium) | Report only findings at or above this severity. |
-| `fail-on-severity` | (empty, report-only) | Fail the job (exit 1) if any finding is at or above this severity. |
+| `fail-on-severity` | (empty, report-only) | Fail the job (exit 1) if any check finding is at or above this severity. The vet step has its own `vet-fail-on-severity`. |
 | `fail-on-risk` | (empty, report-only) | Fail the job (exit 2) if the session risk score exceeds this 0-100 threshold. |
-| `sarif-file` | `skarn-results.sarif` | Path the SARIF report is written to. |
-| `soft-fail` | `false` | Never fail the job on findings; still report. |
+| `sarif-file` | `skarn-results.sarif` | Path the check SARIF report is written to. A path that is a symlink is refused, so the report is never written through a link into another file. |
+| `soft-fail` | `false` | Never fail the job on findings; still report. Applies to the check step and the vet step. |
 | `job-summary` | `true` | Write a findings summary to the GitHub job summary. |
 | `annotations` | `true` | Emit per-finding workflow annotations. |
 | `license` | (empty) | Skarn license token, exported as `SKARN_LICENSE`. `skarn check` needs one; the free license is issued at https://getskarn.com/free?utm_source=action-readme&utm_medium=referral&utm_campaign=free&utm_content=license-input after a quick email confirmation. Pass it from a repository secret. |
 | `on-missing-license` | `fail` | When `check` finds no license (exit 7) outside a fork or Dependabot pull request: `fail` the job, or `warn` and pass. Fork and Dependabot pull requests are always warned and skipped regardless. |
 | `extra-args` | (empty) | Additional arguments appended to the `skarn check` invocation, split on whitespace (quoted values with spaces are not preserved). |
+| `vet` | `false` | Run `skarn vet --project-only` after check. |
+| `vet-fail-on-severity` | `high` | Fail vet on findings at or above `low`, `medium`, `high`, or `critical`. Set an empty string for report-only mode. |
+| `vet-sarif-file` | `skarn-vet-results.sarif` | Choose a new path in an existing directory. The path must end in `.sarif`, differ from `sarif-file`, and contain no line breaks. The file must not exist yet. |
 
 ## Outputs
 
 | Output | Description |
 | --- | --- |
-| `sarif-file` | Path to the written SARIF report. |
+| `sarif-file` | Path to the written check SARIF report. Empty on a missing-license skip and when check refused its report path. |
 | `exit-code` | The `skarn check` exit code (0 clean, 1 fail-on-severity, 2 fail-on-risk, 3 canary, 5 paid feature not covered, 6 scan error, 7 no license installed). |
 | `risk-score` | Session risk score (0-100) parsed from the SARIF report. |
-| `findings-count` | Number of findings in the SARIF report. |
-| `skipped` | `true` whenever `check` found no license and did not scan, so no SARIF was written (a fork/Dependabot PR, or `on-missing-license: warn` / `soft-fail`, or a hard failure); `false` on any run that scanned. It reports whether a SARIF exists to upload, not whether the job passed. Guard a SARIF upload with `if: always() && steps.<id>.outputs.skipped != 'true'`. |
+| `findings-count` | Number of findings in the check SARIF report. |
+| `skipped` | `true` whenever `check` found no license and did not scan, so no SARIF was written (a fork/Dependabot PR, or `on-missing-license: warn` / `soft-fail`, or a hard failure); `false` on any run that scanned. It reports the missing-license skip, not whether a SARIF exists to upload or whether the job passed. To guard a SARIF upload, test `sarif-file`, which is empty on a missing-license skip and when check refused its report path before scanning. |
+| `vet-sarif-file` | Path to a valid vet report after exit 0 or exit 1 with a threshold. Empty otherwise. |
+| `vet-exit-code` | Exit code from `skarn vet`, even when `soft-fail` lets the job pass. Empty if vet does not run. |
+| `vet-findings-count` | Number of findings in the vet SARIF report. Empty if the step has no valid report to count. |
 
 ## Binary acquisition
 
-The Action ships only this config and a thin wrapper; it never embeds the binary or any non-public rules. It resolves `skarn` in order: an explicit `skarn-path`, then `skarn` on `PATH`, then a download of the pinned `version` from `download-base-url`. Point `skarn-path` at a binary you install in an earlier step, or pin `version` once the public release channel is live. `skarn check` needs a license (see [Skarn license](#skarn-license)); the free one is issued after a quick email confirmation, and fork pull requests where the secret is unreadable are skipped rather than failed.
+The Action ships only this config and a thin wrapper; it never embeds the binary or any non-public rules. It resolves `skarn` in order: an explicit `skarn-path`, then `skarn` on `PATH`, then a download of the pinned `version` from `download-base-url`. Point `skarn-path` at a binary you install in an earlier step, or pin `version` once the public release channel is live. `skarn check` needs a license (see [Skarn license](#skarn-license)); the free one is issued after a quick email confirmation, and fork pull requests where the secret is unreadable are skipped rather than failed. The vet step runs the same binary and needs no license.
 
 The download branch verifies every binary it fetches. It downloads the pinned `skarn-<arch>-<os>` asset, then fetches `SHA256SUMS` from the canonical `skarn-dist` release for that version and checks the asset's sha256 against it, failing closed with a clear error on any mismatch, missing checksum line, or missing `SHA256SUMS` asset - the downloaded file is deleted before a later step could run it. The checksums always come from the canonical release, never from `download-base-url`, so a custom mirror can never vouch for its own bytes; if a fetch from a custom `download-base-url` fails, the Action logs a notice and retries the canonical GitHub URL once. This defeats a compromised `download-base-url` mirror and transit corruption. Compromise of the canonical release assets themselves is what `verify-provenance` addresses: anything with write access to the `skarn-dist` release can replace both the binary and its `SHA256SUMS`, and a checksum comparison alone cannot tell that apart from a genuine publish, because the substituted sums file is internally consistent. So the Action also checks that `SHA256SUMS` carries a Sigstore keyless signature whose certificate identity is the Skarn release workflow at the tag being installed (`release.yml` or `publish-npm.yml` in `skarn-security/skarn`, at `refs/tags/v<version>`), which a release-write credential cannot forge because it cannot make Fulcio issue a certificate for that workflow identity. An invalid signature deletes the download and fails the job. With `verify-provenance: auto` a runner without `cosign` still gets the checksum check and a warning stating that the signature went unchecked; use `require` on a supply chain-sensitive pipeline, after a `sigstore/cosign-installer` step. `SHA256SUMS` ships from v0.19.0 onward: pinning an earlier `version` fails closed because those releases predate it, so pin v0.19.0 or newer - or, for a supply chain-sensitive pipeline, install `skarn` in an earlier step with your own verification (the OCI image is cosign-signed with an SBOM) and pass `skarn-path`.
 
 ## What appears where
 
-Findings live in AI-session files under `$HOME`, not in your repository tree, so the SARIF result locations point at session file paths rather than repo lines. GitHub code scanning ingests the SARIF and lists the findings in the Security tab, but it cannot anchor them to a pull-request diff line (there is no matching source line). The always-on job summary and workflow annotations are therefore the primary developer-facing surface; the SARIF upload is the durable Security-tab record and cross-run dedupe (via `partialFingerprints`).
+Findings live in AI-session files under `$HOME`, not in your repository tree, so the SARIF result locations point at session file paths rather than repo lines. GitHub code scanning ingests the SARIF and lists the findings in the Security tab, but it cannot anchor them to a pull-request diff line (there is no matching source line). The always-on job summary and workflow annotations are therefore the primary developer-facing surface; the SARIF upload is the durable Security-tab record and cross-run dedupe (via `partialFingerprints`). Vet results point at the repository's config files instead (`./.claude/settings.json`); each one anchors to the file as a whole, not to a line, and carries no `partialFingerprints`.
 
 ## SARIF against GitHub's ingestion limits
 
@@ -122,12 +156,12 @@ GitHub rejects or truncates a SARIF file that exceeds published limits, and trun
 
 Skarn emits one run per file and one location per result by construction, and its `rule.properties.tags` mirror carries the finding's OWASP LLM, MITRE ATLAS, and CWE ids, which is where the tags count comes from. So the only limit a real fleet can approach is results per run, and only past 5,000 findings in one report. Scope the scan rather than let GitHub choose which findings to drop: `hours` narrows the window, `severity` raises the reporting floor, and `cli` restricts the scan to one assistant.
 
-Every result carries `partialFingerprints`, which is what lets code scanning track an alert across runs instead of reopening it each time.
+Every check result carries `partialFingerprints`, which is what lets code scanning track an alert across runs instead of reopening it each time.
 
 ## The `category` input, and why it is not optional here
 
 <!-- vale Google.Will = NO -->
-The upload examples above pass `category: skarn`, and that is load-bearing rather than decorative. GitHub's rule: "if you upload a second SARIF file for a commit with the same category and from the same tool, the earlier results are overwritten. However, if you try to upload multiple SARIF files for the same tool and category in a single GitHub Actions workflow run, the misconfiguration is detected and the run will fail."
+The upload examples above pass `category: skarn` for check and `category: skarn-vet` for vet, and that is load-bearing rather than decorative. GitHub's rule: "if you upload a second SARIF file for a commit with the same category and from the same tool, the earlier results are overwritten. However, if you try to upload multiple SARIF files for the same tool and category in a single GitHub Actions workflow run, the misconfiguration is detected and the run will fail."
 <!-- vale Google.Will = YES -->
 
 Note what that rule turns on: the same tool AND the same category. Two different tools uploading with the same category do not overwrite each other, because the tool differs, so `category` is not what isolates Skarn from your other scanners. What it is for is distinguishing several Skarn analyses of one commit from each other. If a workflow run scans more than once with Skarn (a matrix over assistants, say), each leg needs its own category, or the run fails outright on the detected misconfiguration; and across runs, two legs sharing a category would overwrite each other's results.

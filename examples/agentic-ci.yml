@@ -23,14 +23,22 @@ jobs:
         id: skarn
         uses: skarn-security/skarn-action@v1
         with:
-          version: "0.37.0"
+          version: "0.38.0"
           license: ${{ secrets.SKARN_LICENSE }}
           fail-on-severity: high
           sarif-file: skarn-results.sarif
+          vet: true
 
       - name: Upload SARIF to code scanning
-        if: always() && steps.skarn.outputs.skipped != 'true'
+        if: always() && steps.skarn.outputs.sarif-file != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
-          sarif_file: skarn-results.sarif
+          sarif_file: ${{ steps.skarn.outputs.sarif-file }}
           category: skarn
+
+      - name: Upload vet SARIF to code scanning
+        if: always() && steps.skarn.outputs.vet-sarif-file != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.skarn.outputs.vet-sarif-file }}
+          category: skarn-vet

@@ -148,10 +148,15 @@ resolve_binary() {
 }
 
 BIN=$(resolve_binary)
+BIN_EOF="skarn_bin_${RANDOM}${RANDOM}${RANDOM}${RANDOM}"; printf 'skarn-bin<<%s\n%s\n%s\n' "$BIN_EOF" "$BIN" "$BIN_EOF" >>"${GITHUB_OUTPUT:-/dev/null}"
 emit_deferred_provenance_warning
 log "using $("$BIN" --version 2>/dev/null || echo skarn)"
 
 SARIF_FILE="${INPUT_SARIF_FILE:-skarn-results.sarif}"
+[ ! -L "$SARIF_FILE" ] || fail "sarif-file is a symlink ($SARIF_FILE); name a regular file path, so the report is never written through a link into another file"
+[ ! -d "$SARIF_FILE" ] || fail "sarif-file names a directory ($SARIF_FILE)"
+CHECK_REPORT="$(mktemp "${RUNNER_TEMP:-/tmp}/skarn-check-report.XXXXXX")"
+trap 'rm -f "$CHECK_REPORT"' EXIT
 
 ARGS=(check --format sarif)
 [ -n "${INPUT_HOURS:-}" ] && ARGS+=(--hours "$INPUT_HOURS")
@@ -167,7 +172,7 @@ fi
 
 log "running: skarn ${ARGS[*]}"
 set +e
-"$BIN" "${ARGS[@]}" >"$SARIF_FILE"
+"$BIN" "${ARGS[@]}" >"$CHECK_REPORT"
 CODE=$?
 set -e
 
@@ -185,7 +190,7 @@ if [ "$CODE" = "7" ]; then
     fi
   fi
 
-  rm -f "$SARIF_FILE"
+  rm -f "$CHECK_REPORT"
 
   if [ "$license_skip" = "true" ]; then
     if [ "$skip_reason" = "dependabot" ]; then
@@ -234,10 +239,14 @@ if [ "$CODE" = "7" ]; then
   exit "$CODE"
 fi
 
-if ! jq empty "$SARIF_FILE" >/dev/null 2>&1; then
-  cat "$SARIF_FILE" >&2 || true
+if ! jq empty "$CHECK_REPORT" >/dev/null 2>&1; then
+  cat "$CHECK_REPORT" >&2 || true
+  rm -f "$CHECK_REPORT"
   fail "skarn check did not produce valid SARIF (exit ${CODE})"
 fi
+cp "$CHECK_REPORT" "$SARIF_FILE" || fail "could not write the check report to $SARIF_FILE"
+chmod 644 "$SARIF_FILE"
+rm -f "$CHECK_REPORT"
 
 RESULTS="${RUNNER_TEMP:-/tmp}/skarn-results.json"
 jq '[.runs[0].results[] | select(has("suppressions") | not)]' "$SARIF_FILE" >"$RESULTS"

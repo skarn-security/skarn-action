@@ -39,7 +39,7 @@ inputs:
     required: false
     default: ""
   fail-on-severity:
-    description: "Fail the job (exit 1) if any finding is at or above this severity. Empty means report-only."
+    description: "Fail the job (exit 1) if any skarn check finding is at or above this severity. Empty means report-only. The vet step has its own vet-fail-on-severity."
     required: false
     default: ""
   fail-on-risk:
@@ -47,11 +47,11 @@ inputs:
     required: false
     default: ""
   sarif-file:
-    description: "Path the SARIF report is written to."
+    description: "Path the skarn check SARIF report is written to. A path that is a symlink is refused. The vet step writes its own report to vet-sarif-file."
     required: false
     default: "skarn-results.sarif"
   soft-fail:
-    description: "Never fail the job on findings; still report. The scan exit code is exposed as the exit-code output."
+    description: "Never fail the job on findings; still report. Applies to the check step and to the vet step, where it also covers incomplete vetting (vet exit 6). The check exit code is exposed as the exit-code output and the vet exit code as vet-exit-code."
     required: false
     default: "false"
   job-summary:
@@ -74,10 +74,22 @@ inputs:
     description: "Additional arguments appended to the skarn check invocation. Split on whitespace; quoted values with spaces are not preserved."
     required: false
     default: ""
+  vet:
+    description: "Also run skarn vet --project-only over the repository's assistant config files in the workspace, such as .claude/settings.json and .mcp.json (which files it reads depends on the skarn release). Needs skarn 0.37.0 or later and no license. Off by default."
+    required: false
+    default: "false"
+  vet-fail-on-severity:
+    description: "Fail the job (exit 1) if any vet finding is at or above this severity: low, medium, high, critical. Empty means report-only."
+    required: false
+    default: "high"
+  vet-sarif-file:
+    description: "Path the vet SARIF report is written to. It must end in .sarif, must not exist yet, and must differ from sarif-file."
+    required: false
+    default: "skarn-vet-results.sarif"
 
 outputs:
   sarif-file:
-    description: "Path to the written SARIF report."
+    description: "Path to the written SARIF report. Empty on a missing-license skip and when check refused its report path."
     value: ${{ steps.scan.outputs.sarif-file }}
   exit-code:
     description: "The skarn check exit code (0 clean, 1 fail-on-severity, 2 fail-on-risk, 3 canary, 5 paid feature not covered, 6 scan error, 7 no license installed)."
@@ -86,11 +98,20 @@ outputs:
     description: "Session risk score (0-100) parsed from the SARIF report."
     value: ${{ steps.scan.outputs.risk-score }}
   findings-count:
-    description: "Number of findings in the SARIF report."
+    description: "Number of findings in the skarn check SARIF report."
     value: ${{ steps.scan.outputs.findings-count }}
   skipped:
-    description: "true whenever check found no license and did not scan, so no SARIF was written - a fork or Dependabot pull request, or on-missing-license=warn / soft-fail (exit 0), or a hard missing-license failure (exit 7). false on any run that scanned. It reports whether a SARIF exists to upload, not whether the job passed. Guard a SARIF upload with if: always() && steps.<id>.outputs.skipped != 'true'."
+    description: "true whenever check found no license and did not scan, so no SARIF was written - a fork or Dependabot pull request, or on-missing-license=warn / soft-fail (exit 0), or a hard missing-license failure (exit 7). false on any run that scanned. It reports the missing-license skip, not whether a SARIF exists to upload or whether the job passed. To guard a SARIF upload, test sarif-file, which is empty on a missing-license skip and when check refused its report path before scanning."
     value: ${{ steps.scan.outputs.skipped }}
+  vet-sarif-file:
+    description: "Path to the vet SARIF report, set only on vet exit 0, or exit 1 with vet-fail-on-severity set, and only for a valid report. An exit-1 report can still be incomplete; vet names any unread file in the step log. Empty otherwise, including on exit 6. Guard a vet SARIF upload on it."
+    value: ${{ steps.vet.outputs.vet-sarif-file }}
+  vet-exit-code:
+    description: "The skarn vet exit code (0 clean, 1 vet-fail-on-severity, 6 vetting incomplete). Empty when the vet step did not run or refused its inputs or the binary before running vet."
+    value: ${{ steps.vet.outputs.vet-exit-code }}
+  vet-findings-count:
+    description: "Number of findings in the vet SARIF report. Empty when the vet step has no valid report to count."
+    value: ${{ steps.vet.outputs.vet-findings-count }}
 
 runs:
   using: "composite"
@@ -116,3 +137,15 @@ runs:
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
         INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
       run: bash "${GITHUB_ACTION_PATH}/scripts/scan.sh"
+    - id: vet
+      if: ${{ !cancelled() && inputs.vet == 'true' }}
+      shell: bash
+      env:
+        INPUT_SKARN_BIN: ${{ steps.scan.outputs.skarn-bin }}
+        INPUT_VET_FAIL_ON_SEVERITY: ${{ inputs.vet-fail-on-severity }}
+        INPUT_VET_SARIF_FILE: ${{ inputs.vet-sarif-file }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_SOFT_FAIL: ${{ inputs.soft-fail }}
+        INPUT_JOB_SUMMARY: ${{ inputs.job-summary }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/vet.sh"
