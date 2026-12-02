@@ -15,7 +15,7 @@ In your `.pre-commit-config.yaml`, list both ids under one repository entry, wit
 ```yaml
 repos:
   - repo: https://github.com/skarn-security/skarn-action
-    rev: v0.38.0
+    rev: v0.39.0
     hooks:
       - id: skarn
         args: [--hours, "24", --fail-on-severity, high]

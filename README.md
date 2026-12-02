@@ -1,6 +1,6 @@
 # Skarn GitHub Action
 
-Scan what your CI's AI agent did. When an AI coding agent (Claude Code, Gemini CLI, Codex CLI, Cursor, Copilot, Kimi Code CLI, Grok Build, Antigravity, OpenCode, Cline, or Kiro CLI) runs inside a GitHub Action or devcontainer, it leaves session transcripts under `$HOME` (`~/.claude`, `~/.codex`, and more). This Action runs `skarn check` over those transcripts before the job ends, surfaces leaked credentials and attack patterns, writes a SARIF report for the code-scanning Security tab, and can fail the job on a severity or risk threshold.
+Scan what your CI's AI agent did. When an AI coding agent (Claude Code, Gemini CLI, Codex CLI, Grok Build (formerly Cursor), Copilot, Kimi Code CLI, Grok Build CLI, Antigravity, OpenCode, Cline, or Kiro CLI) runs inside a GitHub Action or devcontainer, it leaves session transcripts under `$HOME` (`~/.claude`, `~/.codex`, and more). This Action runs `skarn check` over those transcripts before the job ends, surfaces leaked credentials and attack patterns, writes a SARIF report for the code-scanning Security tab, and can fail the job on a severity or risk threshold.
 
 This is not a repo or git-history secret scanner. Skarn reads AI-session logs and agent activity, not your source tree or commit history - use a dedicated secret scanner for those. Skarn covers the surface they do not: what the assistant saw, wrote, and ran in the session. The optional vet step adds one more surface, the repository's assistant config files in the workspace, and reads no other file in the source tree.
 
@@ -19,7 +19,7 @@ This is not a repo or git-history secret scanner. Skarn reads AI-session logs an
 - name: Skarn AI-session scan
   uses: skarn-security/skarn-action@v1
   with:
-    version: "0.38.0"
+    version: "0.39.0"
     license: ${{ secrets.SKARN_LICENSE }}
     fail-on-severity: high
 ```
@@ -31,7 +31,7 @@ Send the findings to the GitHub code-scanning Security tab by uploading the SARI
   id: skarn
   uses: skarn-security/skarn-action@v1
   with:
-    version: "0.38.0"
+    version: "0.39.0"
     license: ${{ secrets.SKARN_LICENSE }}
     sarif-file: skarn-results.sarif
 - name: Upload SARIF to code scanning
