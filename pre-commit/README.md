@@ -15,7 +15,7 @@ In your `.pre-commit-config.yaml`, list both ids under one repository entry, wit
 ```yaml
 repos:
   - repo: https://github.com/skarn-security/skarn-action
-    rev: v1.0.1
+    rev: v1.1.0
     hooks:
       - id: skarn
         args: [--hours, "24", --fail-on-severity, high]
@@ -37,7 +37,7 @@ Useful `args` for the `skarn` hook:
 
 The `skarn-vet` hook runs `skarn vet --project-only`. You need skarn 0.37.0 or later on your `PATH`. The hook needs no license. An older binary fails the commit with `skarn: unknown argument` and the vet usage message, before it reads any config file.
 
-The hook reads your repository's assistant config files. Examples include `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, and `.vscode/settings.json`. The files depend on your installed skarn release. See `skarn vet --help` and the vet manual (`man skarn-vet`). The hook never scans the staged diff, the source tree, or git history, and it reads no home config file on its own; a project config file that is a symlink is read through to its target, wherever that is.
+The hook reads your repository's assistant config files. Examples include `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, `.cursor/rules/*.mdc`, `.vscode/settings.json`, and `.vscode/tasks.json`. The files depend on your installed skarn release. See `skarn vet --help` and the vet manual (`man skarn-vet`). The hook never scans the staged diff, the source tree, or git history, and it reads no home config file on its own; a project config file that is a symlink is read through to its target, wherever that is. Vet also reads the size of the project file that a hook in `.claude/settings.json`, `.claude/settings.local.json` or `.gemini/settings.json` runs, never its content. A link under `.cursor/rules`, or on the way to a file a hook runs, is reported as a coverage gap and is not followed.
 
 During a normal commit, pre-commit hides unstaged edits to tracked files, so the hook reads the staged version of each tracked config file. It reads untracked and ignored config files directly from disk. Because `.claude/settings.local.json` is usually untracked, the manifest sets `always_run: true` so the hook runs even when you stage no config changes. Pre-commit runs the hook serially without passing filenames. In a linked git worktree, the hook also reads the main checkout's config files. A finding there that meets your threshold fails the commit.
 

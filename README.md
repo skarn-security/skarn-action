@@ -1,6 +1,6 @@
 # Skarn GitHub Action
 
-Scan what your CI's AI agent did. When an AI coding agent (Claude Code, Gemini CLI, Codex CLI, Grok Build (formerly Cursor), Copilot, Kimi Code CLI, Grok Build CLI, Antigravity, OpenCode, Cline, or Kiro CLI) runs inside a GitHub Action or devcontainer, it leaves session transcripts under `$HOME` (`~/.claude`, `~/.codex`, and more). This Action runs `skarn check` over those transcripts before the job ends, surfaces leaked credentials and attack patterns, writes a SARIF report for the code-scanning Security tab, and can fail the job on a severity or risk threshold.
+Scan what your CI's AI agent did. When an AI coding agent runs inside a GitHub Action or devcontainer, it leaves session transcripts under `$HOME` (`~/.claude`, `~/.codex`, and more). This Action runs `skarn check` over those transcripts before the job ends, surfaces leaked credentials and attack patterns, writes a SARIF report for the code-scanning Security tab, and can fail the job on a severity or risk threshold.
 
 This is not a repo or git-history secret scanner. Skarn reads AI-session logs and agent activity, not your source tree or commit history - use a dedicated secret scanner for those. Skarn covers the surface they do not: what the assistant saw, wrote, and ran in the session. The optional vet step adds one more surface, the repository's assistant config files in the workspace, and reads no other file in the source tree.
 
@@ -19,7 +19,7 @@ This is not a repo or git-history secret scanner. Skarn reads AI-session logs an
 - name: Skarn AI-session scan
   uses: skarn-security/skarn-action@v1
   with:
-    version: "1.0.1"
+    version: "1.1.0"
     license: ${{ secrets.SKARN_LICENSE }}
     fail-on-severity: high
 ```
@@ -31,7 +31,7 @@ Send the findings to the GitHub code-scanning Security tab by uploading the SARI
   id: skarn
   uses: skarn-security/skarn-action@v1
   with:
-    version: "1.0.1"
+    version: "1.1.0"
     license: ${{ secrets.SKARN_LICENSE }}
     sarif-file: skarn-results.sarif
 - name: Upload SARIF to code scanning
@@ -69,7 +69,7 @@ Guard the SARIF upload with the `sarif-file` output, which check sets only after
 
 Run `actions/checkout` before the Action and set `vet: true` to run `skarn vet --project-only`. You need skarn 0.37.0 or later. The vet step needs no license. It checks `skarn vet --help` before scanning. If the help omits `--project-only`, the step refuses the binary and names skarn 0.37.0 as the minimum release.
 
-Vet reads the workspace as it exists when the step runs, including config changes an earlier agent step makes. Examples include `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, and `.vscode/settings.json`. The files depend on your installed skarn release. See `skarn vet --help` and the vet manual (`man skarn-vet`). Vet never scans the staged diff, the source tree, or git history. A project config file that is a symlink is read through to its target, so on a self-hosted runner a fork's symlink can point vet at a file outside the checkout, and vet reports that file's masked findings like any other.
+Vet reads the workspace as it exists when the step runs, including config changes an earlier agent step makes. Examples include `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`, `.cursor/rules/*.mdc`, `.vscode/settings.json`, and `.vscode/tasks.json`. The files depend on your installed skarn release. See `skarn vet --help` and the vet manual (`man skarn-vet`). Vet never scans the staged diff, the source tree, or git history. A project config file that is a symlink is read through to its target, so on a self-hosted runner a fork's symlink can point vet at a file outside the checkout, and vet reports that file's masked findings like any other. Vet also reads the size of the project file that a hook in `.claude/settings.json`, `.claude/settings.local.json` or `.gemini/settings.json` runs, never its content. A link under `.cursor/rules`, or on the way to a file a hook runs, is reported as a coverage gap and is not followed.
 
 When you enable vet, it runs after the check step even if check fails. Cancelling the job skips the pending vet step. Vet also runs on fork and Dependabot pull requests and can fail them even when check skips for lack of a license. The check step still runs first and still needs a license; turning on vet does not change that.
 
@@ -132,7 +132,7 @@ Use the vet report path to guard its upload. GitHub accepts code-scanning upload
 
 ## Binary acquisition
 
-The Action ships only this config and a thin wrapper; it never embeds the binary or any non-public rules. It resolves `skarn` in order: an explicit `skarn-path`, then `skarn` on `PATH`, then a download of the pinned `version` from `download-base-url`. Point `skarn-path` at a binary you install in an earlier step, or pin `version` once the public release channel is live. `skarn check` needs a license (see [Skarn license](#skarn-license)); the free one is issued after a quick email confirmation, and fork pull requests where the secret is unreadable are skipped rather than failed. The vet step runs the same binary and needs no license.
+The Action ships only this config and a thin wrapper; it never embeds the binary or any non-public rules. It resolves `skarn` in order: an explicit `skarn-path`, then `skarn` on `PATH`, then a download of the pinned `version` from `download-base-url`. Point `skarn-path` at a binary you install in an earlier step, or pin `version`. `skarn check` needs a license (see [Skarn license](#skarn-license)); the free one is issued after a quick email confirmation, and fork pull requests where the secret is unreadable are skipped rather than failed. The vet step runs the same binary and needs no license.
 
 The download branch verifies every binary it fetches. It downloads the pinned `skarn-<arch>-<os>` asset, then fetches `SHA256SUMS` from the canonical `skarn-dist` release for that version and checks the asset's sha256 against it, failing closed with a clear error on any mismatch, missing checksum line, or missing `SHA256SUMS` asset - the downloaded file is deleted before a later step could run it. The checksums always come from the canonical release, never from `download-base-url`, so a custom mirror can never vouch for its own bytes; if a fetch from a custom `download-base-url` fails, the Action logs a notice and retries the canonical GitHub URL once. This defeats a compromised `download-base-url` mirror and transit corruption. Compromise of the canonical release assets themselves is what `verify-provenance` addresses: anything with write access to the `skarn-dist` release can replace both the binary and its `SHA256SUMS`, and a checksum comparison alone cannot tell that apart from a genuine publish, because the substituted sums file is internally consistent. So the Action also checks that `SHA256SUMS` carries a Sigstore keyless signature whose certificate identity is the Skarn release workflow at the tag being installed (`release.yml` or `publish-npm.yml` in `skarn-security/skarn`, at `refs/tags/v<version>`), which a release-write credential cannot forge because it cannot make Fulcio issue a certificate for that workflow identity. An invalid signature deletes the download and fails the job. With `verify-provenance: auto` a runner without `cosign` still gets the checksum check and a warning stating that the signature went unchecked; use `require` on a supply chain-sensitive pipeline, after a `sigstore/cosign-installer` step. `SHA256SUMS` ships from v0.19.0 onward: pinning an earlier `version` fails closed because those releases predate it, so pin v0.19.0 or newer - or, for a supply chain-sensitive pipeline, install `skarn` in an earlier step with your own verification (the OCI image is cosign-signed with an SBOM) and pass `skarn-path`.
 
